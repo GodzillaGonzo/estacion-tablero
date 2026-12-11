@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+# Configuración local (tiene la ruta de la clave)
+local.cmd
+# Nunca subir claves
+*.json

@@ -1,0 +1,31 @@
+name: Sincronizar planilla
+
+on:
+  schedule:
+    # Minuto 7 de cada hora (en UTC). No en el 0: el hub cierra la hora en el
+    # minuto 0 y a esa hora GitHub está más cargado y demora las corridas.
+    - cron: "7 * * * *"
+  workflow_dispatch:   # botón "Run workflow" para correrlo a mano
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - run: python sync.py
+        env:
+          HUB_URL: ${{ secrets.HUB_URL }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
