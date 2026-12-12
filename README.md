@@ -14,6 +14,20 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 
 **Tablero en vivo:** [Estación meteorológica en Data Studio](https://datastudio.google.com/reporting/8ddd8d37-9aa7-48ea-8b9f-d9b14e760f5a)
 
+**Dashboard en tiempo real, servido por el propio ESP32.** Así se ve dentro de la red local, en `http://hub.local`: el hub se anuncia por mDNS, así que no hace falta saber su IP.
+
+<p align="center">
+  <img src="img/dashboard-hub.png" alt="Dashboard del hub: temperatura y humedad actuales, gráficos de las últimas 24 horas y, al pie, el tiempo encendido, el último reinicio y el último disparo a GitHub" width="619">
+</p>
+
+- **Indicador de estado,** arriba a la derecha, con la hora del último dato y un código de colores: verde, estación en línea; amarillo, la estación no manda datos hace más de 2 minutos; rojo, el navegador perdió la conexión con el hub y está reintentando.
+- **Temperatura y humedad actuales,** que se actualizan solas con cada medición, sin recargar la página.
+- **Selector de período:** 24 horas, con el detalle cada 30 s, o 7 y 30 días, con el promedio por hora, una banda entre la mínima y la máxima de cada hora y los extremos del período con su fecha y hora.
+- **Gráficos de temperatura y humedad,** con zoom arrastrando el mouse. Los cortes de luz o de red quedan como huecos: no se rellenan.
+- **Pie:** cuánto hace que está encendido el hub, el motivo del último reinicio (corte de luz, OTA, watchdog…) y el resultado del último disparo a GitHub.
+
+Dentro de la red local lo abre cualquier computadora o celular, sin instalar nada: por ejemplo, en una planta o un frigorífico, una PC puede mostrar el tablero en tiempo real. Desde internet también es accesible, pero por seguridad el acceso está restringido y el link se comparte solo con quien corresponde. Para abrirlo al público, lo indicado es ponerlo detrás de un servidor profesional, con HTTPS y autenticación.
+
 <p align="center">
   <img src="img/estacion-frente.jpg" alt="La estación de frente: display LCD con fecha, hora, humedad y temperatura; abajo, el ESP-01 y el sensor AM2302" height="245">
   <img src="img/hub-esp32.jpg" alt="El hub ESP32 visto desde arriba" height="245">
