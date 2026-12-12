@@ -1,0 +1,106 @@
+# Estación meteorológica IoT con un ESP32 como servidor: del sensor al tablero online
+
+Una estación meteorológica, que mide temperatura y humedad, publica sus mediciones utilizando el protocolo MQTT. Las recibe un **hub ESP32 que funciona como servidor completo**, con un consumo de alrededor de medio watt, las 24 horas:
+
+- **broker MQTT propio**, sin depender de servicios externos;
+- **servidor web** con un dashboard en tiempo real por WebSocket y vistas de 24 horas, 7 días y 30 días;
+- **API HTTP** con el historial y el resumen por hora;
+- **historial persistente** en su memoria flash, que sobrevive a los cortes de luz;
+- **actualización por OTA**, sin cable.
+
+Cada hora, el hub dispara una GitHub Action que procesa los datos con Python y pandas y los pasa a Google Sheets. Desde ahí, Data Studio (ex Looker Studio) arma un tablero público que se actualiza solo.
+
+El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cron) no es confiable: atrasa las corridas o directamente las saltea, sobre todo cerca de las horas en punto. Por eso el hub tiene su propio disparador. Al cerrar cada hora llama a la API de GitHub por HTTPS y lanza la Action en el momento justo. El cron queda solo como respaldo.
+
+**Tablero en vivo:** [Estación meteorológica en Data Studio](https://datastudio.google.com/reporting/8ddd8d37-9aa7-48ea-8b9f-d9b14e760f5a)
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    A["Estación ESP-01<br/>sensor T/H + display LCD"] -- MQTT --> B["Hub ESP32<br/>broker MQTT + historial en flash<br/>+ servidor web con WebSocket + API"]
+    B -- WebSocket --> F["Navegador<br/>dashboard en tiempo real<br/>vistas de 24 h, 7 días y 30 días"]
+    B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas"]
+    C -- "2 · pide los datos<br/>HTTP GET /resumen" --> B
+    C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia · perfil_horario"]
+    D --> E["Data Studio<br/>tablero público"]
+```
+
+1. **Estación (ESP-01).** Lee temperatura y humedad cada 2 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
+2. **Hub (ESP32).** Es el corazón del sistema (detalle en la sección siguiente): broker MQTT, servidor web con dashboard en tiempo real, API HTTP e historial persistente en flash.
+3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar.
+4. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
+5. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
+
+## El hub ESP32
+
+Un ESP32 con FreeRTOS, de doble núcleo, hace cinco trabajos a la vez:
+
+- **Broker MQTT.** Recibe las mediciones de la estación. No hace falta un broker externo.
+- **Servidor web con dashboard propio.** Lo sirve desde su memoria flash y se actualiza en vivo por WebSocket. Tiene gráficos de temperatura y humedad en tres vistas, 24 horas, 7 días y 30 días, y en las vistas largas muestra la máxima y la mínima del período con su fecha y hora.
+- **API HTTP.** Entrega el historial, el resumen por hora y el estado del hub. De `/resumen` lee este repo.
+- **Historial persistente.** Guarda el detalle de 14 días y el resumen horario en una partición propia de la flash, con archivos de solo agregar, para que un corte de luz no borre nada. El dashboard vive en otra partición aparte.
+- **Disparo de la sincronización.** Cada hora le pide a GitHub que corra la Action. Lo hace por HTTPS, con el certificado raíz verificado y un token *fine-grained* que solo puede lanzar las Actions de este repo, y en una tarea aparte de FreeRTOS, para que el handshake TLS no frene al broker. El pie del dashboard muestra el resultado del último disparo.
+
+Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben por Wi-Fi, sin cable.
+
+### Endpoints
+
+| Endpoint | Qué devuelve |
+|---|---|
+| `/` | el dashboard en tiempo real |
+| `/ws` | WebSocket: cada medición nueva, el estado de la estación y el del hub, en JSON |
+| `/historial` | CSV con las últimas 24 horas, un punto cada 30 s (`ts,t,h`) |
+| `/historial?desde=<ts>` | CSV con todo el detalle guardado desde ese momento (hasta 14 días) |
+| `/resumen?desde=<ts>` | CSV con una fila por hora desde ese momento: promedio, mínimo y máximo de temperatura y humedad |
+| `/estado` | JSON con el estado de la estación, el tiempo encendido y el motivo del último reinicio, la memoria libre y el resultado del último disparo a GitHub |
+
+- `ts` es la hora Unix en segundos, y los valores van en décimas (`273` = 27,3 °C).
+- En los tres CSV, `&legible=1` agrega la fecha y hora local al final de cada línea y ordena de lo más nuevo a lo más viejo. Sirve para leerlo en el navegador; sin ese parámetro, la salida es la que usan el dashboard y el script.
+
+## Qué se calcula
+
+| Hoja | Una fila por | Contenido |
+|---|---|---|
+| `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío |
+| `por_dia` | día | máxima, mínima, amplitud térmica, promedios, horas de calor y de frío, cobertura de datos |
+| `perfil_horario` | hora del día (0–23) | temperatura, humedad y rocío promedio de esa hora en todo el histórico |
+
+- **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora.
+- **Horas de calor / frío:** horas cuyo promedio es ≥ 27 °C o < 19,5 °C. Son los mismos umbrales que usa el display de la estación.
+- **Cobertura:** horas con dato sobre horas posibles en el día. Sirve para ver si un día tuvo cortes de luz o de red.
+- **Zona horaria:** UTC-3 fija (Argentina no tiene horario de verano). El hub trabaja en UTC y las fechas locales se arman en el script.
+
+## Configuración
+
+El script se configura por variables de entorno. En la Action vienen de los *secrets* del repo:
+
+| Variable | Qué es |
+|---|---|
+| `HUB_URL` | dirección del hub accesible desde internet |
+| `SHEET_ID` | ID de la planilla de Google |
+| `GOOGLE_CREDENTIALS` | JSON de una cuenta de servicio de Google Cloud con acceso de editor a la planilla, o la ruta al archivo cuando se corre local |
+
+Ninguna credencial ni dirección está en el código. La cuenta de servicio no tiene roles en el proyecto de Google Cloud: solo puede editar la planilla que se compartió con ella.
+
+Para correrlo local:
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt     # en Linux/Mac: .venv/bin/pip
+# definir HUB_URL, SHEET_ID y GOOGLE_CREDENTIALS, y después:
+.venv/Scripts/python sync.py
+```
+
+## Stack
+
+ESP-01 (ESP8266) · ESP32 / FreeRTOS · MQTT · WebSocket · LittleFS · OTA · Python 3.10 · pandas · gspread · GitHub Actions · Google Sheets API · Data Studio
+
+## Próximos pasos
+
+- Guardar también el detalle cada 30 s en PostgreSQL (Supabase), para no depender de la flash del hub.
+- Una pantalla TFT táctil en el hub, como mini dashboard local con gráficos.
+
+## Licencia
+
+[MIT](LICENSE): se puede usar, modificar y redistribuir libremente, manteniendo el aviso de autoría.
