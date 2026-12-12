@@ -2,10 +2,17 @@ name: Sincronizar planilla
 
 on:
   schedule:
-    # Minuto 7 de cada hora (en UTC). No en el 0: el hub cierra la hora en el
-    # minuto 0 y a esa hora GitHub está más cargado y demora las corridas.
-    - cron: "7 * * * *"
-  workflow_dispatch:   # botón "Run workflow" para correrlo a mano
+    # Respaldo: el disparo principal lo hace el hub a los 2 min de cada hora
+    # (workflow_dispatch). El cron de GitHub atrasa o se saltea corridas;
+    # va en el minuto 10 para no coincidir con el hub ni con el pico del minuto 0.
+    - cron: "10 * * * *"
+  workflow_dispatch:   # lo usa el hub; también es el botón "Run workflow"
+
+# Nunca dos sync a la vez: si coinciden el hub y el cron, el segundo espera
+# (los dos leerían el mismo último ts y duplicarían filas en la planilla).
+concurrency:
+  group: sync
+  cancel-in-progress: false
 
 permissions:
   contents: read
