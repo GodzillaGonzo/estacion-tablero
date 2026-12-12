@@ -15,11 +15,11 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 **Tablero en vivo:** [Estación meteorológica en Data Studio](https://datastudio.google.com/reporting/8ddd8d37-9aa7-48ea-8b9f-d9b14e760f5a)
 
 <p align="center">
-  <img src="img/estacion-frente.jpg" alt="La estación de frente: display LCD con fecha, hora, humedad y temperatura; abajo, el ESP-01 y el sensor AM2302" width="691">
+  <img src="img/estacion-frente.jpg" alt="La estación de frente: display LCD con fecha, hora, humedad y temperatura; abajo, el ESP-01 y el sensor AM2302" height="245">
+  <img src="img/hub-esp32.jpg" alt="El hub ESP32 visto desde arriba" height="245">
 </p>
 <p align="center">
-  <img src="img/estacion-y-hub.jpg" alt="La estación y, adelante, el hub ESP32 alimentado por USB" height="260">
-  <img src="img/hub-esp32.jpg" alt="El hub ESP32 visto desde arriba" height="260">
+  <img src="img/estacion-y-hub.jpg" alt="La estación y, adelante, el hub ESP32 alimentado por USB" width="619">
 </p>
 
 ## Arquitectura
