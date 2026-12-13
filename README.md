@@ -114,6 +114,8 @@ python -m venv .venv
 .venv/Scripts/python sync.py
 ```
 
+`verificar.py` hace la conciliación entre la planilla y el hub: compara `por_hora` hora por hora con `/resumen`, solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables.
+
 ## Stack
 
 ESP-01 (ESP8266) · ESP32 / FreeRTOS · MQTT · WebSocket · LittleFS · OTA · Python 3.10 · pandas · gspread · GitHub Actions · Google Sheets API · Data Studio
