@@ -108,6 +108,17 @@ def fila_hora(ts, tp, tn, tx, hp, hn, hx):
             punto_de_rocio(tp, hp)]
 
 
+def tabla_horas(filas):
+    """Filas [ts, temp_prom, ..., rocio] -> DataFrame numérico con fecha y hora
+    locales armadas desde ts. Lo usan sync.py y verificar.py."""
+    numeros = pd.DataFrame(filas, columns=['ts'] + COLUMNAS_HORA[4:])
+    numeros = numeros.apply(pd.to_numeric, errors='coerce')   # celda vacía -> NaN
+    local = pd.to_datetime(numeros['ts'], unit='s', utc=True).dt.tz_convert(ZONA)
+    numeros['fecha'] = local.dt.strftime('%Y-%m-%d')
+    numeros['hora'] = local.dt.hour
+    return numeros
+
+
 def calcular_por_dia(df):
     df = df.copy()
     df['calor'] = df['temp_prom'] >= UMBRAL_CALOR
@@ -209,11 +220,7 @@ def main():
     if not todas:
         print('El hub no devolvió horas cerradas todavía.')
         return
-    numeros = pd.DataFrame(todas, columns=['ts'] + COLUMNAS_HORA[4:])
-    numeros = numeros.apply(pd.to_numeric, errors='coerce')   # celda vacía -> NaN
-    local = pd.to_datetime(numeros['ts'], unit='s', utc=True).dt.tz_convert(ZONA)
-    numeros['fecha'] = local.dt.strftime('%Y-%m-%d')
-    numeros['hora'] = local.dt.hour
+    numeros = tabla_horas(todas)
 
     reescribir(planilla, 'por_dia', calcular_por_dia(numeros))
     reescribir(planilla, 'perfil_horario', calcular_perfil(numeros))

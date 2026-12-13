@@ -114,7 +114,7 @@ python -m venv .venv
 .venv/Scripts/python sync.py
 ```
 
-`verificar.py` hace la conciliación entre la planilla y el hub: compara `por_hora` hora por hora con `/resumen`, solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables.
+`verificar.py` hace la conciliación en dos pasos. Primero compara `por_hora` hora por hora con `/resumen` del hub; si coincide, recalcula los días desde `por_hora` y los compara con `por_dia` (si `por_hora` no coincide, el segundo paso no se corre, porque arrastraría el mismo error). Solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables.
 
 ## Stack
 
