@@ -4,3 +4,5 @@ __pycache__/
 local.cmd
 # Nunca subir claves
 *.json
+# Capturas para mostrar aparte, no son del repo
+iconos_tiempo.png
