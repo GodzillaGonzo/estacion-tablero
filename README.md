@@ -17,7 +17,7 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 **Dashboard en tiempo real, servido por el propio ESP32.** Así se ve dentro de la red local, en `http://hub.local`: el hub se anuncia por mDNS, así que no hace falta saber su IP.
 
 <p align="center">
-  <img src="img/dashboard-hub.png" alt="Dashboard del hub: temperatura y humedad actuales, gráficos de las últimas 24 horas y, al pie, el tiempo encendido, el último reinicio y el último disparo a GitHub" width="619">
+  <img src="img/dashboard-hub.png" alt="Dashboard del hub: temperatura, humedad y punto de rocío actuales (con la sensación: seco, agradable, húmedo, pesado u opresivo), gráficos de las últimas 24 horas y, al pie, el tiempo encendido, el último reinicio y el último disparo a GitHub" width="698">
 </p>
 
 - **Indicador de estado,** arriba a la derecha, con la hora del último dato y un código de colores: verde, estación en línea; amarillo, la estación no manda datos hace más de 2 minutos; rojo, el navegador perdió la conexión con el hub y está reintentando.
