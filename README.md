@@ -27,7 +27,7 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 - **Gráficos de temperatura y humedad,** con zoom arrastrando el mouse. Los cortes de luz o de red quedan como huecos: no se rellenan.
 - **Pie:** cuánto hace que está encendido el hub, el motivo del último reinicio (corte de luz, OTA, watchdog…) y el resultado del último disparo a GitHub. Si el reinicio fue por una caída, el pie también dice en qué paso estaba el hub: lo anota en la memoria RTC, que sobrevive al reinicio, y así se diagnostica sin conectarle un cable.
 
-Dentro de la red local lo abre cualquier computadora o celular, sin instalar nada: por ejemplo, en una planta o un frigorífico, una PC puede mostrar el tablero en tiempo real. Desde internet también es accesible, pero por seguridad el acceso está restringido y el link se comparte solo con quien corresponde. Para abrirlo al público, lo indicado es ponerlo detrás de un servidor profesional, con HTTPS y autenticación.
+Dentro de la red local lo abre cualquier computadora o celular, sin instalar nada: por ejemplo, en una planta o una fábrica de chacinados, una PC puede mostrar el tablero en tiempo real. Desde internet también es accesible, pero por seguridad el acceso está restringido y el link se comparte solo con quien corresponde. Para abrirlo al público, lo indicado es ponerlo detrás de un servidor profesional, con HTTPS y autenticación.
 
 <p align="center">
   <img src="img/estacion-frente.jpg" alt="La estación de frente: display LCD con fecha, hora, humedad y temperatura; abajo, el ESP-01 y el sensor AM2302" height="245">
