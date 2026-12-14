@@ -21,10 +21,11 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 </p>
 
 - **Indicador de estado,** arriba a la derecha, con la hora del último dato y un código de colores: verde, estación en línea; amarillo, la estación no manda datos hace más de 2 minutos; rojo, el navegador perdió la conexión con el hub y está reintentando.
-- **Temperatura y humedad actuales,** que se actualizan solas con cada medición, sin recargar la página.
+- **Temperatura, humedad y punto de rocío actuales,** que se actualizan solos con cada medición, sin recargar la página.
+- **Sensación según el punto de rocío:** seco (menos de 10 °C), agradable (de 10 a 16 °C), húmedo (de 16 a 20 °C), pesado (de 20 a 24 °C) u opresivo (24 °C o más). El punto de rocío mide cuánta agua tiene el aire, sin importar la temperatura: por eso un día de 26 °C puede sentirse pesado. Se calcula en el navegador, con la misma fórmula que usa el script.
 - **Selector de período:** 24 horas, con el detalle cada 30 s, o 7 y 30 días, con el promedio por hora, una banda entre la mínima y la máxima de cada hora y los extremos del período con su fecha y hora.
 - **Gráficos de temperatura y humedad,** con zoom arrastrando el mouse. Los cortes de luz o de red quedan como huecos: no se rellenan.
-- **Pie:** cuánto hace que está encendido el hub, el motivo del último reinicio (corte de luz, OTA, watchdog…) y el resultado del último disparo a GitHub.
+- **Pie:** cuánto hace que está encendido el hub, el motivo del último reinicio (corte de luz, OTA, watchdog…) y el resultado del último disparo a GitHub. Si el reinicio fue por una caída, el pie también dice en qué paso estaba el hub: lo anota en la memoria RTC, que sobrevive al reinicio, y así se diagnostica sin conectarle un cable.
 
 Dentro de la red local lo abre cualquier computadora o celular, sin instalar nada: por ejemplo, en una planta o un frigorífico, una PC puede mostrar el tablero en tiempo real. Desde internet también es accesible, pero por seguridad el acceso está restringido y el link se comparte solo con quien corresponde. Para abrirlo al público, lo indicado es ponerlo detrás de un servidor profesional, con HTTPS y autenticación.
 
@@ -59,7 +60,7 @@ flowchart LR
 Un ESP32 con FreeRTOS, de doble núcleo, hace cinco trabajos a la vez:
 
 - **Broker MQTT.** Recibe las mediciones de la estación. No hace falta un broker externo.
-- **Servidor web con dashboard propio.** Lo sirve desde su memoria flash y se actualiza en vivo por WebSocket. Tiene gráficos de temperatura y humedad en tres vistas, 24 horas, 7 días y 30 días, y en las vistas largas muestra la máxima y la mínima del período con su fecha y hora.
+- **Servidor web con dashboard propio.** Lo sirve desde su memoria flash y se actualiza en vivo por WebSocket. Muestra la temperatura, la humedad y el punto de rocío actuales, y tiene gráficos de temperatura y humedad en tres vistas, 24 horas, 7 días y 30 días, y en las vistas largas muestra la máxima y la mínima del período con su fecha y hora.
 - **API HTTP.** Entrega el historial, el resumen por hora y el estado del hub. De `/resumen` lee este repo.
 - **Historial persistente.** Guarda el detalle de 14 días y el resumen horario en una partición propia de la flash, con archivos de solo agregar, para que un corte de luz no borre nada. El dashboard vive en otra partición aparte.
 - **Disparo de la sincronización.** Cada hora le pide a GitHub que corra la Action. Lo hace por HTTPS, con el certificado raíz verificado y un token *fine-grained* que solo puede lanzar las Actions de este repo, y en una tarea aparte de FreeRTOS, para que el handshake TLS no frene al broker. El pie del dashboard muestra el resultado del último disparo.
@@ -88,7 +89,7 @@ Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben 
 | `por_dia` | día | máxima, mínima, amplitud térmica, promedios, horas de calor y de frío, cobertura de datos |
 | `perfil_horario` | hora del día (0–23) | temperatura, humedad y rocío promedio de esa hora en todo el histórico |
 
-- **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora.
+- **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora. El dashboard del hub usa la misma fórmula sobre la medición actual.
 - **Horas de calor / frío:** horas cuyo promedio es ≥ 27 °C o < 19,5 °C. Son los mismos umbrales que usa el display de la estación.
 - **Cobertura:** horas con dato sobre horas posibles en el día. Sirve para ver si un día tuvo cortes de luz o de red.
 - **Zona horaria:** UTC-3 fija (Argentina no tiene horario de verano). El hub trabaja en UTC y las fechas locales se arman en el script.
