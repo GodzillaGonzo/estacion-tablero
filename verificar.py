@@ -12,7 +12,7 @@ misma función de sync.py y los compara con la hoja por_dia. Solo corre si el
 paso 1 dio sin diferencias: si por_hora está mal, por_dia arrastra el error.
 
 La validación de sync.py (hora con pocas muestras o con un agujero largo) se aplica
-solo a las horas que tienen la columna muestras: las anteriores se asentaron sin ella.
+solo a las horas que tienen cant_muestras: las anteriores se asentaron sin ella.
 
 Solo lee: no escribe nada ni en el hub ni en la planilla.
 Las horas que el hub cerró después de la última sincronización no cuentan
@@ -37,8 +37,8 @@ from sync import (COLUMNAS_HORA, VALORES, ZONA, armar_horas, calcular_por_dia,
 TOLERANCIA = 0.01
 
 # Columnas que se comparan: ts identifica la hora; fecha_hora, fecha y hora
-# se derivan de ts, así que no aportan nada. La última es muestras.
-COMPARADAS = VALORES + ['muestras']
+# se derivan de ts, así que no aportan nada. La última es cant_muestras.
+COMPARADAS = VALORES + ['cant_muestras']
 INICIO_VALORES = COLUMNAS_HORA.index(VALORES[0])
 
 

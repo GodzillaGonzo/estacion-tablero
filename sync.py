@@ -46,7 +46,7 @@ AGUJERO_MAX_S = 20 * 60   # un agujero de 20 minutos o más descarta la hora
 
 COLUMNAS_HORA = ['ts', 'fecha_hora', 'fecha', 'hora',
                  'temp_prom', 'temp_min', 'temp_max',
-                 'hum_prom', 'hum_min', 'hum_max', 'rocio', 'muestras']
+                 'hum_prom', 'hum_min', 'hum_max', 'rocio', 'cant_muestras']
 VALORES = COLUMNAS_HORA[4:-1]   # lo medido: sin fecha ni cantidad de muestras
 
 COLUMNAS_DIA = ['fecha', 'temp_max', 'temp_min', 'amplitud', 'temp_prom',
@@ -268,7 +268,7 @@ def a_celdas(df):
 
 
 def completar_encabezado(ws, encabezado):
-    """Agrega las columnas nuevas que le falten al final (por ejemplo, muestras).
+    """Agrega las columnas nuevas que le falten al final (por ejemplo, cant_muestras).
     Si las que ya están no son las esperadas, corta antes de escribir nada."""
     actual = ws.row_values(1)
     if actual == encabezado:
