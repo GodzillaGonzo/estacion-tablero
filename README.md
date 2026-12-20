@@ -44,14 +44,14 @@ flowchart LR
     A["Estación ESP-01<br/>sensor T/H + display LCD"] -- MQTT --> B["Hub ESP32<br/>broker MQTT + historial en flash<br/>+ servidor web con WebSocket + API"]
     B -- WebSocket --> F["Navegador<br/>dashboard en tiempo real<br/>vistas de 24 h, 7 días y 30 días"]
     B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas"]
-    C -- "2 · pide los datos<br/>HTTP GET /resumen" --> B
-    C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia · perfil_horario"]
+    C -- "2 · pide los datos<br/>HTTP GET /resumen y /historial" --> B
+    C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia"]
     D --> E["Data Studio<br/>tablero público"]
 ```
 
 1. **Estación (ESP-01).** Lee temperatura y humedad cada 2 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
 2. **Hub (ESP32).** Es el corazón del sistema (detalle en la sección siguiente): broker MQTT, servidor web con dashboard en tiempo real, API HTTP e historial persistente en flash.
-3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar.
+3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente.
 4. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
 5. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
 
@@ -85,12 +85,12 @@ Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben 
 
 | Hoja | Una fila por | Contenido |
 |---|---|---|
-| `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío |
+| `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío; cantidad de muestras |
 | `por_dia` | día | máxima, mínima, amplitud térmica, promedios, horas de calor y de frío, cobertura de datos |
-| `perfil_horario` | hora del día (0–23) | temperatura, humedad y rocío promedio de esa hora en todo el histórico |
 
 - **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora. El dashboard del hub usa la misma fórmula sobre la medición actual.
 - **Horas de calor / frío:** horas cuyo promedio es ≥ 27 °C o < 19,5 °C. Son los mismos umbrales que usa el display de la estación.
+- **Hora válida:** 30 muestras o más y ningún agujero de 20 minutos o más. Si no cumple, se asienta sin dato y con su cantidad de muestras.
 - **Cobertura:** horas con dato sobre horas posibles en el día. Sirve para ver si un día tuvo cortes de luz o de red.
 - **Zona horaria:** UTC-3 fija (Argentina no tiene horario de verano). El hub trabaja en UTC y las fechas locales se arman en el script.
 

@@ -11,6 +11,9 @@ Paso 2 - por_dia contra por_hora: recalcula los días desde por_hora con la
 misma función de sync.py y los compara con la hoja por_dia. Solo corre si el
 paso 1 dio sin diferencias: si por_hora está mal, por_dia arrastra el error.
 
+La validación de sync.py (hora con pocas muestras o con un agujero largo) se aplica
+solo a las horas que tienen la columna muestras: las anteriores se asentaron sin ella.
+
 Solo lee: no escribe nada ni en el hub ni en la planilla.
 Las horas que el hub cerró después de la última sincronización no cuentan
 como faltantes: las va a cargar la próxima corrida de sync.py.
@@ -21,24 +24,22 @@ GOOGLE_CREDENTIALS). Sale con código 1 si encuentra diferencias.
 
 import math
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
 from gspread.utils import ValueRenderOption
 
-from sync import (COLUMNAS_HORA, ZONA, calcular_por_dia, conectar_google,
-                  fila_hora, leer_config, leer_resumen, tabla_horas)
+from sync import (COLUMNAS_HORA, VALORES, ZONA, armar_horas, calcular_por_dia,
+                  conectar_google, fecha_texto, leer_config, leer_muestras,
+                  leer_resumen, tabla_horas)
 
 # En la planilla los valores van con un decimal; esto solo absorbe el
 # error de representación de los números con coma.
 TOLERANCIA = 0.01
 
 # Columnas que se comparan: ts identifica la hora; fecha_hora, fecha y hora
-# se derivan de ts, así que no aportan nada.
-VALORES = COLUMNAS_HORA[4:]
+# se derivan de ts, así que no aportan nada. La última es muestras.
+COMPARADAS = VALORES + ['muestras']
 INICIO_VALORES = COLUMNAS_HORA.index(VALORES[0])
-
-# Sheets guarda las fechas como días desde el 30/12/1899
-ORIGEN_SHEETS = date(1899, 12, 30)
 
 
 def a_numero(valor):
@@ -61,28 +62,34 @@ def hora_legible(ts):
     return datetime.fromtimestamp(ts, ZONA).strftime('%d/%m %H:%M')
 
 
-def fecha_texto(valor):
-    """Fecha de por_dia: número de serie de Sheets o texto -> 'AAAA-MM-DD'."""
-    if isinstance(valor, (int, float)):
-        return (ORIGEN_SHEETS + timedelta(days=int(valor))).isoformat()
-    return str(valor)
-
-
 def dia_legible(fecha):
     return datetime.strptime(fecha, '%Y-%m-%d').strftime('%d/%m')
 
 
 # ---------- Paso 1: por_hora contra el hub ----------
 
+def esperado(ts, valores, crudas, validadas):
+    """Qué tendría que haber en la planilla para esa hora, según el hub.
+    Devuelve None si no se puede comprobar."""
+    muestras = valores[-1]
+    if muestras is None:                  # asentada sin validar
+        return crudas[ts]
+    if validadas[ts][-1] is not None:     # validada, y el hub todavía tiene el detalle
+        return validadas[ts]
+    if all(v is None for v in valores[:-1]):
+        return None                       # descartada, y el hub ya borró el detalle
+    return crudas[ts][:-1] + [muestras]
+
+
 def paso_por_hora(hub_url, planilla):
     """Devuelve (cantidad de problemas, horas de la planilla {ts: valores})."""
     print('PASO 1 - por_hora contra el hub')
 
     # Hub: todo el historial, armado igual que en sync.py (con punto de rocío)
-    hub = {}
-    for fila in leer_resumen(hub_url, 0):
-        completa = fila_hora(*fila)
-        hub[completa[0]] = [a_numero(v) for v in completa[INICIO_VALORES:]]
+    resumen = leer_resumen(hub_url, 0)
+    marcas = leer_muestras(hub_url, resumen[0][0]) if resumen else []
+    hub = {f[0]: [a_numero(v) for v in f[INICIO_VALORES:]] for f in armar_horas(resumen, [])}
+    validadas = {f[0]: [a_numero(v) for v in f[INICIO_VALORES:]] for f in armar_horas(resumen, marcas)}
 
     # Planilla: hoja por_hora, valores sin formato
     filas = planilla.worksheet('por_hora').get_all_values(
@@ -104,8 +111,13 @@ def paso_por_hora(hub_url, planilla):
     solo_hoja = sorted(ts for ts in hoja if ts not in hub)
 
     distintas = []
+    sin_comprobar = 0
     for ts in sorted(set(hub) & set(hoja)):
-        for nombre, h, s in zip(VALORES, hub[ts], hoja[ts]):
+        segun_hub = esperado(ts, hoja[ts], hub, validadas)
+        if segun_hub is None:
+            sin_comprobar += 1
+            continue
+        for nombre, h, s in zip(COMPARADAS, segun_hub, hoja[ts]):
             if not iguales(h, s):
                 distintas.append((ts, nombre, h, s))
 
@@ -117,6 +129,9 @@ def paso_por_hora(hub_url, planilla):
         print(f'Planilla desde {hora_legible(min(hoja))} hasta {hora_legible(ultimo_sync)}')
     if pendientes:
         print(f'Pendientes de sincronizar (no cuentan como error): {len(pendientes)}')
+
+    if sin_comprobar:
+        print(f'Horas descartadas sin detalle en el hub para comprobarlas: {sin_comprobar}')
 
     if solo_hoja:
         print(f'\nEn la planilla y no en el hub: {len(solo_hoja)} '
@@ -151,7 +166,7 @@ def paso_por_dia(planilla, horas):
     Devuelve la cantidad de problemas."""
     print('PASO 2 - por_dia recalculado desde por_hora')
 
-    filas = [[ts] + valores for ts, valores in sorted(horas.items())]
+    filas = [[ts] + valores[:-1] for ts, valores in sorted(horas.items())]   # sin muestras
     calculado = calcular_por_dia(tabla_horas(filas))
     columnas = [c for c in calculado.columns if c != 'fecha']
     cuentas = {}
