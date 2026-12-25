@@ -27,7 +27,7 @@ from gspread.utils import ValueInputOption, ValueRenderOption
 from sync import ZONA, conectar_google, fecha_texto, hoja, inicio_del_dia, leer_config
 from verificar import conciliar
 
-COLUMNAS_AUDITORIA = ['fecha', 'resultado', 'horas_comparadas', 'diferencias']
+COLUMNAS_AUDITORIA = ['Fecha', 'Resultado', 'Horas Comparadas', 'Diferencias']
 BIEN = 'OK'
 MAL = 'MAL'
 

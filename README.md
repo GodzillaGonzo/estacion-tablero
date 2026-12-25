@@ -45,15 +45,16 @@ flowchart LR
     B -- WebSocket --> F["Navegador<br/>dashboard en tiempo real<br/>vistas de 24 h, 7 días y 30 días"]
     B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas"]
     C -- "2 · pide los datos<br/>HTTP GET /resumen y /historial" --> B
-    C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia"]
+    C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia · auditoria"]
     D --> E["Data Studio<br/>tablero público"]
 ```
 
 1. **Estación (ESP-01).** Lee temperatura y humedad cada 2 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
 2. **Hub (ESP32).** Es el corazón del sistema (detalle en la sección siguiente): broker MQTT, servidor web con dashboard en tiempo real, API HTTP e historial persistente en flash.
 3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente.
-4. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
-5. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
+4. **Auditoría.** Cada 12 días, al terminar la sincronización, la Action ejecuta `auditar.py`: compara la planilla completa con el hub y anota el resultado en la hoja `auditoria`. Si encuentra diferencias, la corrida falla, GitHub avisa por mail y la auditoría se repite cada día hasta que dé bien. Avisa, pero no corrige: la decisión es de una persona. Son 12 días porque el hub guarda el detalle durante 14, y sin ese detalle no se puede comprobar si una hora se descartó bien.
+5. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
+6. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
 
 ## El hub ESP32
 
@@ -87,6 +88,7 @@ Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben 
 |---|---|---|
 | `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío; cantidad de muestras |
 | `por_dia` | día | máxima, mínima, amplitud térmica, promedios, horas de calor y de frío, cobertura de datos |
+| `auditoria` | auditoría | fecha, resultado, horas comparadas con el hub, diferencias |
 
 - **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora. El dashboard del hub usa la misma fórmula sobre la medición actual.
 - **Horas de calor / frío:** horas cuyo promedio es ≥ 27 °C o < 19,5 °C. Son los mismos umbrales que usa el display de la estación.
@@ -115,7 +117,7 @@ python -m venv .venv
 .venv/Scripts/python sync.py
 ```
 
-`verificar.py` hace la conciliación en dos pasos. Primero compara `por_hora` hora por hora con `/resumen` del hub; si coincide, recalcula los días desde `por_hora` y los compara con `por_dia` (si `por_hora` no coincide, el segundo paso no se corre, porque arrastraría el mismo error). Solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables.
+`verificar.py` hace la conciliación en dos pasos. Primero compara `por_hora` hora por hora con `/resumen` del hub; si coincide, recalcula los días desde `por_hora` y los compara con `por_dia` (si `por_hora` no coincide, el segundo paso no se corre, porque arrastraría el mismo error). Solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables. `auditar.py` usa esa misma conciliación.
 
 ## Stack
 
