@@ -81,8 +81,11 @@ def esperado(ts, valores, crudas, validadas):
     return crudas[ts][:-1] + [muestras]
 
 
-def paso_por_hora(hub_url, planilla):
-    """Devuelve (cantidad de problemas, horas de la planilla {ts: valores})."""
+def paso_por_hora(hub_url, planilla, exigir_desde=None):
+    """Devuelve (cantidad de problemas, horas de la planilla {ts: valores},
+    cantidad de horas comparadas).
+    exigir_desde: una hora de la planilla con ts >= exigir_desde que no esté en el
+    hub cuenta como problema: es reciente y el hub tendría que tenerla."""
     print('PASO 1 - por_hora contra el hub')
 
     # Hub: todo el historial, armado igual que en sync.py (con punto de rocío)
@@ -121,6 +124,9 @@ def paso_por_hora(hub_url, planilla):
             if not iguales(h, s):
                 distintas.append((ts, nombre, h, s))
 
+    perdidas = [ts for ts in solo_hoja if exigir_desde is not None and ts >= exigir_desde]
+    solo_hoja = [ts for ts in solo_hoja if ts not in perdidas]
+
     comunes = len(set(hub) & set(hoja))
     print(f'Hub: {len(hub)} horas · planilla: {len(hoja)} horas · en los dos: {comunes}')
     if hub:
@@ -140,6 +146,11 @@ def paso_por_hora(hub_url, planilla):
             print(f'  {hora_legible(ts)}')
 
     problemas = 0
+    if perdidas:
+        problemas += len(perdidas)
+        print(f'\nHoras recientes que el hub ya no tiene: {len(perdidas)}')
+        for ts in perdidas:
+            print(f'  {hora_legible(ts)}')
     if repetidas:
         problemas += len(repetidas)
         print(f'\nHoras repetidas en la planilla: {len(repetidas)}')
@@ -156,7 +167,7 @@ def paso_por_hora(hub_url, planilla):
         for ts, nombre, h, s in distintas:
             print(f'  {hora_legible(ts)}  {nombre}: hub {h} · planilla {s}')
 
-    return problemas, hoja
+    return problemas, hoja, comunes - sin_comprobar
 
 
 # ---------- Paso 2: por_dia contra por_hora ----------
@@ -219,22 +230,29 @@ def paso_por_dia(planilla, horas):
     return problemas
 
 
-def main():
-    hub_url, sheet_id, credenciales = leer_config()
-    planilla = conectar_google(credenciales).open_by_key(sheet_id)
-
-    problemas, horas = paso_por_hora(hub_url, planilla)
+def conciliar(hub_url, planilla, exigir_desde=None):
+    """Los dos pasos. Devuelve (cantidad de problemas, horas comparadas con el hub)."""
+    problemas, horas, comparadas = paso_por_hora(hub_url, planilla, exigir_desde)
     if problemas:
         print(f'\nResultado del paso 1: {problemas} diferencia(s).')
         print('El paso 2 no se corre: con por_hora mal, por_dia arrastra el error.')
-        sys.exit(1)
+        return problemas, comparadas
     print('\nResultado del paso 1: sin diferencias. por_hora coincide con el hub.\n')
 
     problemas = paso_por_dia(planilla, horas)
     if problemas:
         print(f'\nResultado del paso 2: {problemas} diferencia(s).')
+    else:
+        print('\nResultado del paso 2: sin diferencias. por_dia coincide con las cuentas.')
+    return problemas, comparadas
+
+
+def main():
+    hub_url, sheet_id, credenciales = leer_config()
+    planilla = conectar_google(credenciales).open_by_key(sheet_id)
+    problemas, _ = conciliar(hub_url, planilla)
+    if problemas:
         sys.exit(1)
-    print('\nResultado del paso 2: sin diferencias. por_dia coincide con las cuentas.')
 
 
 if __name__ == '__main__':

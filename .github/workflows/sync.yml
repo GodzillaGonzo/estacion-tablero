@@ -36,3 +36,10 @@ jobs:
           HUB_URL: ${{ secrets.HUB_URL }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+
+      # Cada 12 días concilia la planilla con el hub; el resto de las veces no hace nada
+      - run: python auditar.py
+        env:
+          HUB_URL: ${{ secrets.HUB_URL }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
