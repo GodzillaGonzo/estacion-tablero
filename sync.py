@@ -16,7 +16,7 @@ Configuración, por variables de entorno:
   SHEET_ID            ID de la planilla (lo que va entre /d/ y /edit en la URL)
   GOOGLE_CREDENTIALS  ruta al JSON de la cuenta de servicio, o el JSON mismo
                       (así lo recibe la GitHub Action, desde un secret)
-  HUB_CLAVE           opcional: clave para avisarle al hub que la corrida terminó bien
+  HUB_CLAVE           clave con la que se le confirma al hub que la carga terminó bien
 """
 
 import json

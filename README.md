@@ -17,15 +17,16 @@ El disparo lo hace el propio ESP32 porque el programador de tareas de GitHub (cr
 **Dashboard en tiempo real, servido por el propio ESP32.** Así se ve dentro de la red local, en `http://hub.local`: el hub se anuncia por mDNS, así que no hace falta saber su IP.
 
 <p align="center">
-  <img src="img/dashboard-hub.png" alt="Dashboard del hub: temperatura, humedad y punto de rocío actuales (con la sensación: seco, agradable, húmedo, pesado u opresivo), gráficos de las últimas 24 horas y, al pie, el tiempo encendido, el último reinicio y el último disparo a GitHub" width="698">
+  <img src="img/dashboard-hub.png" alt="Dashboard del hub: temperatura, humedad y punto de rocío actuales (con la sensación: seco, agradable, húmedo, pesado u opresivo), gráficos de las últimas 24 horas y, al pie, el tiempo encendido y el último reinicio; arriba, los indicadores de la estación y de la sincronización con la nube" width="698">
 </p>
 
 - **Indicador de estado,** arriba a la derecha, con la hora del último dato y un código de colores: verde, estación en línea; amarillo, la estación no manda datos hace más de 2 minutos; rojo, el navegador perdió la conexión con el hub y está reintentando.
+- **Indicador de sincronización con la nube,** al lado del anterior: verde, con la hora de la última carga completa; rojo, si pasaron más de 80 minutos sin una; gris, mientras espera la primera después de arrancar. No se pone verde cuando sale el pedido, sino cuando el script confirma que los datos ya están en la planilla.
 - **Temperatura, humedad y punto de rocío actuales,** que se actualizan solos con cada medición, sin recargar la página.
 - **Sensación según el punto de rocío:** seco (menos de 10 °C), agradable (de 10 a 16 °C), húmedo (de 16 a 20 °C), pesado (de 20 a 24 °C) u opresivo (24 °C o más). El punto de rocío mide cuánta agua tiene el aire, sin importar la temperatura: por eso un día de 26 °C puede sentirse pesado. Se calcula en el navegador, con la misma fórmula que usa el script.
 - **Selector de período:** 24 horas, con el detalle cada 30 s, o 7 y 30 días, con el promedio por hora, una banda entre la mínima y la máxima de cada hora y los extremos del período con su fecha y hora.
 - **Gráficos de temperatura y humedad,** con zoom arrastrando el mouse. Los cortes de luz o de red quedan como huecos: no se rellenan.
-- **Pie:** cuánto hace que está encendido el hub, el motivo del último reinicio (corte de luz, OTA, watchdog…) y el resultado del último disparo a GitHub. Si el reinicio fue por una caída, el pie también dice en qué paso estaba el hub: lo anota en la memoria RTC, que sobrevive al reinicio, y así se diagnostica sin conectarle un cable.
+- **Pie:** cuánto hace que está encendido el hub y el motivo del último reinicio (corte de luz, OTA, watchdog…). Si el reinicio fue por una caída, el pie también dice en qué paso estaba el hub: lo anota en la memoria RTC, que sobrevive al reinicio, y así se diagnostica sin conectarle un cable.
 
 Dentro de la red local lo abre cualquier computadora o celular, sin instalar nada: por ejemplo, en una planta o una fábrica de chacinados, una PC puede mostrar el tablero en tiempo real. Desde internet también es accesible, pero por seguridad el acceso está restringido y el link se comparte solo con quien corresponde. Para abrirlo al público, lo indicado es ponerlo detrás de un servidor profesional, con HTTPS y autenticación.
 
@@ -49,9 +50,9 @@ flowchart LR
     D --> E["Data Studio<br/>tablero público"]
 ```
 
-1. **Estación (ESP-01).** Lee temperatura y humedad cada 2 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
+1. **Estación (ESP-01).** Lee temperatura y humedad cada 4 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
 2. **Hub (ESP32).** Es el corazón del sistema (detalle en la sección siguiente): broker MQTT, servidor web con dashboard en tiempo real, API HTTP e historial persistente en flash.
-3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente.
+3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente. Al terminar, le avisa al hub, que muestra la hora en el dashboard.
 4. **Auditoría.** Cada 12 días, al terminar la sincronización, la Action ejecuta `auditar.py`: compara la planilla completa con el hub y anota el resultado en la hoja `auditoria`. Si encuentra diferencias, la corrida falla, GitHub avisa por mail y la auditoría se repite cada día hasta que dé bien. Avisa, pero no corrige: la decisión es de una persona. Son 12 días porque el hub guarda el detalle durante 14, y sin ese detalle no se puede comprobar si una hora se descartó bien.
 5. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
 6. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
@@ -64,7 +65,7 @@ Un ESP32 con FreeRTOS, de doble núcleo, hace cinco trabajos a la vez:
 - **Servidor web con dashboard propio.** Lo sirve desde su memoria flash y se actualiza en vivo por WebSocket. Muestra la temperatura, la humedad y el punto de rocío actuales, y tiene gráficos de temperatura y humedad en tres vistas, 24 horas, 7 días y 30 días, y en las vistas largas muestra la máxima y la mínima del período con su fecha y hora.
 - **API HTTP.** Entrega el historial, el resumen por hora y el estado del hub. De `/resumen` lee este repo.
 - **Historial persistente.** Guarda el detalle de 14 días y el resumen horario en una partición propia de la flash, con archivos de solo agregar, para que un corte de luz no borre nada. El dashboard vive en otra partición aparte.
-- **Disparo de la sincronización.** Cada hora le pide a GitHub que corra la Action. Lo hace por HTTPS, con el certificado raíz verificado y un token *fine-grained* que solo puede lanzar las Actions de este repo, y en una tarea aparte de FreeRTOS, para que el handshake TLS no frene al broker. El pie del dashboard muestra el resultado del último disparo.
+- **Disparo de la sincronización.** Cada hora le pide a GitHub que corra la Action. Lo hace por HTTPS, con el certificado raíz verificado y un token *fine-grained* que solo puede lanzar las Actions de este repo, y en una tarea aparte de FreeRTOS, para que el handshake TLS no frene al broker. El resultado queda en `/estado`.
 
 Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben por Wi-Fi, sin cable.
 
@@ -77,7 +78,9 @@ Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben 
 | `/historial` | CSV con las últimas 24 horas, un punto cada 30 s (`ts,t,h`) |
 | `/historial?desde=<ts>` | CSV con todo el detalle guardado desde ese momento (hasta 14 días) |
 | `/resumen?desde=<ts>` | CSV con una fila por hora desde ese momento: promedio, mínimo y máximo de temperatura y humedad |
-| `/estado` | JSON con el estado de la estación, el tiempo encendido y el motivo del último reinicio, la memoria libre y el resultado del último disparo a GitHub |
+| `/estado` | JSON con el estado de la estación, el tiempo encendido y el motivo del último reinicio, la memoria libre, el resultado del último disparo a GitHub y la hora de la última sincronización |
+| `/caida` | diagnóstico de la última caída del hub: qué tarea, la causa y el recorrido de la pila |
+| `/sincronizado` | POST con clave: el aviso de `sync.py` de que la carga terminó bien |
 
 - `ts` es la hora Unix en segundos, y los valores van en décimas (`273` = 27,3 °C).
 - En los tres CSV, `&legible=1` agrega la fecha y hora local al final de cada línea y ordena de lo más nuevo a lo más viejo. Sirve para leerlo en el navegador; sin ese parámetro, la salida es la que usan el dashboard y el script.
@@ -105,6 +108,7 @@ El script se configura por variables de entorno. En la Action vienen de los *sec
 | `HUB_URL` | dirección del hub accesible desde internet |
 | `SHEET_ID` | ID de la planilla de Google |
 | `GOOGLE_CREDENTIALS` | JSON de una cuenta de servicio de Google Cloud con acceso de editor a la planilla, o la ruta al archivo cuando se corre local |
+| `HUB_CLAVE` | clave con la que el script le confirma al hub que la carga terminó bien |
 
 Ninguna credencial ni dirección está en el código. La cuenta de servicio no tiene roles en el proyecto de Google Cloud: solo puede editar la planilla que se compartió con ella.
 
