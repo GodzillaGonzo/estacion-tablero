@@ -44,7 +44,7 @@ Dentro de la red local lo abre cualquier computadora o celular, sin instalar nad
 flowchart LR
     A["Estación ESP-01<br/>sensor T/H + display LCD"] -- MQTT --> B["Hub ESP32<br/>broker MQTT + historial en flash<br/>+ servidor web con WebSocket + API"]
     B -- WebSocket --> F["Navegador<br/>dashboard en tiempo real<br/>vistas de 24 h, 7 días y 30 días"]
-    B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas"]
+    B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas<br/>sync.py · cada hora<br/>auditar.py · cada 12 días"]
     C -- "2 · pide los datos<br/>HTTP GET /resumen y /historial" --> B
     C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia · auditoria"]
     C -- "4 · confirma la carga<br/>HTTP POST /sincronizado" --> B
