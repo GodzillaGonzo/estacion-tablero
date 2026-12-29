@@ -34,6 +34,7 @@ jobs:
       - run: python sync.py
         env:
           HUB_URL: ${{ secrets.HUB_URL }}
+          HUB_CLAVE: ${{ secrets.HUB_CLAVE }}   # para avisarle al hub que terminó bien
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
 

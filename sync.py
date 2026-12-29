@@ -16,6 +16,7 @@ Configuración, por variables de entorno:
   SHEET_ID            ID de la planilla (lo que va entre /d/ y /edit en la URL)
   GOOGLE_CREDENTIALS  ruta al JSON de la cuenta de servicio, o el JSON mismo
                       (así lo recibe la GitHub Action, desde un secret)
+  HUB_CLAVE           opcional: clave para avisarle al hub que la corrida terminó bien
 """
 
 import json
@@ -117,6 +118,19 @@ def leer_muestras(hub_url, desde):
         if len(partes) >= 3 and partes[0].isdigit() and partes[1] and partes[2]:
             marcas.append(int(partes[0]))
     return marcas
+
+
+def avisar_hub(hub_url, clave):
+    """Le avisa al hub que la corrida terminó bien, para que lo muestre en su página.
+    Es solo informativo: los datos ya están en la planilla, así que si el aviso falla
+    se anota y la corrida termina bien igual."""
+    pedido = urllib.request.Request(f'{hub_url}/sincronizado', data=b'', method='POST',
+                                    headers={'X-Clave': clave})
+    try:
+        with urllib.request.urlopen(pedido, timeout=15):
+            print('Aviso al hub: OK')
+    except (OSError, HTTPException) as error:
+        print(f'Aviso al hub: no se pudo ({error}). Los datos ya están en la planilla.')
 
 
 # ---------- Validación de la hora ----------
@@ -364,6 +378,9 @@ def sincronizar(hub_url, planilla):
 def main():
     hub_url, sheet_id, credenciales = leer_config()
     sincronizar(hub_url, conectar_google(credenciales).open_by_key(sheet_id))
+    clave = os.environ.get('HUB_CLAVE', '').strip()
+    if clave:
+        avisar_hub(hub_url, clave)
 
 
 if __name__ == '__main__':
