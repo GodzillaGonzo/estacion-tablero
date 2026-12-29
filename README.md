@@ -47,6 +47,7 @@ flowchart LR
     B -- "1 · trigger cada hora<br/>HTTPS a la API de GitHub<br/>(workflow_dispatch)" --> C["GitHub Action<br/>Python + pandas"]
     C -- "2 · pide los datos<br/>HTTP GET /resumen y /historial" --> B
     C -- "3 · escribe<br/>API de Sheets" --> D["Google Sheets<br/>por_hora · por_dia · auditoria"]
+    C -- "4 · confirma la carga<br/>HTTP POST /sincronizado" --> B
     D --> E["Data Studio<br/>tablero público"]
 ```
 
