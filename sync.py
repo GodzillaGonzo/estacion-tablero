@@ -61,6 +61,7 @@ BIGOTE_MIN_HUM = 100    # 10 puntos de humedad
 DEPURADA = 'depurada'       # se sacaron las atípicas y se calculó con el resto
 IMPUTADA = 'imputada'       # no alcanzó el resto: promedio estimado con las horas vecinas
 DESCARTADA = 'descartada'   # no alcanzó el resto ni se pudo estimar: sin dato
+DIAS_GRAFICO_HUB = 31       # la vista más larga del hub es de 30 días
 
 COLUMNAS_HORA = ['ts', 'fecha_hora', 'fecha', 'hora',
                  'temp_prom', 'temp_min', 'temp_max',
@@ -142,15 +143,18 @@ def leer_muestras(hub_url, desde):
     return muestras
 
 
-def avisar_hub(hub_url, clave):
+def avisar_hub(hub_url, clave, correcciones=None):
     """Le avisa al hub que la corrida terminó bien, para que lo muestre en su página.
+    En el mismo aviso viaja la lista completa de horas corregidas de las últimas semanas,
+    para que sus gráficos muestren lo mismo que la planilla. None: el hub conserva la suya.
     Es solo informativo: los datos ya están en la planilla, así que si el aviso falla
     se anota y la corrida termina bien igual."""
-    pedido = urllib.request.Request(f'{hub_url}/sincronizado', data=b'', method='POST',
-                                    headers={'X-Clave': clave})
+    cuerpo = '' if correcciones is None else '\n'.join(['correcciones'] + correcciones) + '\n'
+    pedido = urllib.request.Request(f'{hub_url}/sincronizado', data=cuerpo.encode(), method='POST',
+                                    headers={'X-Clave': clave, 'Content-Type': 'text/plain'})
     try:
         with urllib.request.urlopen(pedido, timeout=15):
-            print('Aviso al hub: OK')
+            print(f'Aviso al hub: OK · horas corregidas enviadas: {len(correcciones or [])}')
     except (OSError, HTTPException) as error:
         print(f'Aviso al hub: no se pudo ({error}). Los datos ya están en la planilla.')
 
@@ -430,6 +434,17 @@ def escribir_horas(ws, filas):
                     value_input_option=ValueInputOption.user_entered)
 
 
+def leer_corregidas(ws, desde):
+    """Horas con marca de corrección y ts >= desde, en el formato de /resumen del hub:
+    'ts,t_prom,t_min,t_max,h_prom,h_min,h_max', en décimas y vacío si no hay dato."""
+    if not any(ws.col_values(len(COLUMNAS_HORA))[1:]):   # lo normal: ninguna
+        return []
+    filas = ws.get('A2:M', value_render_option=ValueRenderOption.unformatted)
+    marcadas = [f for f in filas if len(f) == len(COLUMNAS_HORA) and f[-1] != '' and f[0] >= desde]
+    return [','.join([str(f[0])] + [str(round(v * 10)) if isinstance(v, (int, float)) else '' for v in f[4:10]])
+            for f in sorted(marcadas, key=lambda f: f[0])]
+
+
 def escribir_dias(ws, dias, calculados):
     """Actualiza la fila de cada día que ya está y agrega los nuevos al final.
     dias: {fecha: fila}."""
@@ -519,10 +534,17 @@ def sincronizar(hub_url, planilla):
 
 def main():
     hub_url, sheet_id, credenciales = leer_config()
-    sincronizar(hub_url, conectar_google(credenciales).open_by_key(sheet_id))
+    planilla = conectar_google(credenciales).open_by_key(sheet_id)
+    sincronizar(hub_url, planilla)
     clave = os.environ.get('HUB_CLAVE', '').strip()
     if clave:
-        avisar_hub(hub_url, clave)
+        try:
+            correcciones = leer_corregidas(planilla.worksheet('por_hora'),
+                                           time.time() - DIAS_GRAFICO_HUB * 24 * HORA_S)
+        except gspread.exceptions.APIError as error:
+            print(f'No se pudieron leer las horas corregidas ({error}): el hub conserva las suyas.')
+            correcciones = None
+        avisar_hub(hub_url, clave, correcciones)
 
 
 if __name__ == '__main__':
