@@ -7,6 +7,9 @@ Principio: lo asentado no se toca. Cada corrida trabaja solo con lo nuevo.
    La hora que no es representativa se asienta vacía, con su cantidad de muestras.
 2. por_dia: recalcula desde el día más reciente de la hoja, que es el que quedó
    abierto, en adelante. Un día queda asentado cuando entra una hora del día siguiente.
+   Al cerrarlo se buscan muestras atípicas en sus horas, comparando cada una con la
+   anterior y la siguiente. La hora afectada se corrige y queda marcada en por_hora;
+   los valores de antes y de después quedan en la hoja correcciones.
 
 Cada hoja tiene su propia marca: el ts máximo y la fecha máxima. Si una corrida se
 corta entre las dos escrituras, la siguiente completa lo que falte.
@@ -22,6 +25,7 @@ Configuración, por variables de entorno:
 import json
 import math
 import os
+import statistics
 import sys
 import time
 import urllib.request
@@ -45,14 +49,29 @@ UMBRAL_FRIO = 19.5
 MUESTRAS_MIN = 30
 AGUJERO_MAX_S = 20 * 60   # un agujero de 20 minutos o más descarta la hora
 
+# Muestras atípicas: las que quedan fuera de los bigotes del boxplot (1,5 veces el
+# rango intercuartil). Con la casa cerrada casi no hay variación y los bigotes
+# quedarían pegados a la caja: por eso tienen un largo mínimo, el doble de lo que
+# más se alejó un dato real en las primeras tres semanas (1,4 °C y 5,6 puntos).
+BIGOTE_IQR = 1.5
+BIGOTE_MIN_TEMP = 30    # en décimas, como las muestras: 3 °C
+BIGOTE_MIN_HUM = 100    # 10 puntos de humedad
+
+# Marcas de la columna correccion de por_hora
+DEPURADA = 'depurada'       # se sacaron las atípicas y se calculó con el resto
+IMPUTADA = 'imputada'       # no alcanzó el resto: promedio estimado con las horas vecinas
+DESCARTADA = 'descartada'   # no alcanzó el resto ni se pudo estimar: sin dato
+
 COLUMNAS_HORA = ['ts', 'fecha_hora', 'fecha', 'hora',
                  'temp_prom', 'temp_min', 'temp_max',
-                 'hum_prom', 'hum_min', 'hum_max', 'rocio', 'cant_muestras']
-VALORES = COLUMNAS_HORA[4:-1]   # lo medido: sin fecha ni cantidad de muestras
+                 'hum_prom', 'hum_min', 'hum_max', 'rocio', 'cant_muestras', 'correccion']
+VALORES = COLUMNAS_HORA[4:-2]   # lo medido: sin fecha, cantidad de muestras ni marca
 
 COLUMNAS_DIA = ['fecha', 'temp_max', 'temp_min', 'amplitud', 'temp_prom',
                 'hum_max', 'hum_min', 'hum_prom', 'rocio_prom',
                 'horas_calor', 'horas_frio', 'horas_con_dato', 'cobertura_pct']
+
+COLUMNAS_CORRECCION = ['Fecha', 'Origen', 'Hoja', 'Registro', 'Dato', 'Antes', 'Después']
 
 # Sheets guarda las fechas como días desde el 30/12/1899
 ORIGEN_SHEETS = date(1899, 12, 30)
@@ -109,15 +128,18 @@ def leer_resumen(hub_url, desde):
 
 
 def leer_muestras(hub_url, desde):
-    """ts de las muestras del detalle (una cada 30 s) con ts >= desde.
+    """Muestras del detalle (una cada 30 s) con ts >= desde: [(ts, temp, hum)], en décimas.
     Una muestra sin temperatura o sin humedad no cuenta."""
-    texto = bajar(f'{hub_url}/historial?desde={desde - 1}')
-    marcas = []
+    texto = bajar(f'{hub_url}/historial?desde={max(desde, 1) - 1}')
+    muestras = []
     for linea in texto.splitlines():
         partes = linea.strip().split(',')
-        if len(partes) >= 3 and partes[0].isdigit() and partes[1] and partes[2]:
-            marcas.append(int(partes[0]))
-    return marcas
+        if len(partes) < 3 or not partes[0].isdigit():
+            continue
+        if partes[1] in ('', '-') or partes[2] in ('', '-'):
+            continue
+        muestras.append((int(partes[0]), int(partes[1]), int(partes[2])))
+    return muestras
 
 
 def avisar_hub(hub_url, clave):
@@ -155,6 +177,80 @@ def revisar_hora(inicio, marcas):
     return es_valida, len(dentro), agujero
 
 
+# ---------- De las muestras a la hora ----------
+
+def promedio(valores):
+    """Promedio de valores en décimas, con el mismo redondeo que usa el hub."""
+    media = sum(valores) / len(valores)
+    return int(math.copysign(math.floor(abs(media) + 0.5), media))
+
+
+def resumir(muestras):
+    """Promedio, mínima y máxima de temperatura y de humedad, en °C y %."""
+    valores = []
+    for columna in (1, 2):
+        medidos = [m[columna] for m in muestras]
+        valores += [promedio(medidos) / 10, min(medidos) / 10, max(medidos) / 10]
+    return valores
+
+
+def limites(valores, largo_minimo):
+    """Los dos bigotes del boxplot."""
+    q1, _, q3 = statistics.quantiles(valores, n=4, method='inclusive')
+    largo = max(BIGOTE_IQR * (q3 - q1), largo_minimo)
+    return q1 - largo, q3 + largo
+
+
+def sacar_atipicas(anterior, actual, siguiente):
+    """Muestras de la hora actual que no son atípicas frente a las tres horas juntas.
+    Un cambio que se mantiene (una ventana que queda abierta) deja muchas muestras en
+    el valor nuevo y no es atípico; un salto que va y vuelve, sí."""
+    juntas = anterior + actual + siguiente
+    t_min, t_max = limites([m[1] for m in juntas], BIGOTE_MIN_TEMP)
+    h_min, h_max = limites([m[2] for m in juntas], BIGOTE_MIN_HUM)
+    return [m for m in actual if t_min <= m[1] <= t_max and h_min <= m[2] <= h_max]
+
+
+def calcular_horas(muestras, cerrado_hasta=0):
+    """Calcula cada hora desde sus muestras: {ts: VALORES sin rocío + [cantidad, marca]}.
+
+    Las atípicas se buscan solo en las horas anteriores a cerrado_hasta, y si la hora
+    anterior y la siguiente son válidas: sin ellas no hay con qué comparar. Después:
+      - si lo que queda sigue siendo una hora válida, se calcula con eso;
+      - si no, el promedio se estima con el de las dos horas vecinas, siempre que las
+        dos sean medidas. La mínima y la máxima no se estiman: quedan vacías.
+    La hora que no era válida de entrada (un corte de luz o de red) queda sin dato."""
+    grupos = {}
+    for m in muestras:
+        grupos.setdefault(m[0] - m[0] % HORA_S, []).append(m)
+    validas = {ts for ts, grupo in grupos.items() if revisar_hora(ts, [m[0] for m in grupo])[0]}
+
+    horas = {}
+    for ts, grupo in grupos.items():
+        if ts not in validas:
+            horas[ts] = [None] * 6 + [len(grupo), None]
+            continue
+        quedan = grupo
+        if ts < cerrado_hasta and ts - HORA_S in validas and ts + HORA_S in validas:
+            quedan = sacar_atipicas(grupos[ts - HORA_S], grupo, grupos[ts + HORA_S])
+        if len(quedan) == len(grupo):
+            horas[ts] = resumir(grupo) + [len(grupo), None]
+        elif revisar_hora(ts, [m[0] for m in quedan])[0]:
+            horas[ts] = resumir(quedan) + [len(quedan), DEPURADA]
+        else:
+            horas[ts] = [None] * 6 + [len(quedan), DESCARTADA]
+
+    for ts, datos in horas.items():
+        if datos[-1] != DESCARTADA:
+            continue
+        vecinas = [horas[ts - HORA_S], horas[ts + HORA_S]]
+        if all(v[1] is not None for v in vecinas):   # con mínima: medida, no estimada
+            for i in (0, 3):
+                datos[i] = promedio([round(v[i] * 10) for v in vecinas]) / 10
+            datos[-1] = IMPUTADA
+    return horas
+
+
 # ---------- Cálculos ----------
 
 def punto_de_rocio(t, h):
@@ -190,7 +286,9 @@ def tabla_horas(filas):
 def calcular_por_dia(df, primero=None):
     """Resumen por día de las horas de df. primero: ts de la primera hora de toda la
     historia; hace falta cuando df trae solo los últimos días, para que un día al que
-    le faltan las primeras horas no figure con cobertura completa."""
+    le faltan las primeras horas no figure con cobertura completa.
+    Una hora imputada aporta su promedio, pero no cuenta como hora con dato: se la
+    reconoce porque no tiene máxima."""
     df = df.copy()
     df['calor'] = df['temp_prom'] >= UMBRAL_CALOR
     df['frio'] = df['temp_prom'] < UMBRAL_FRIO
@@ -204,7 +302,7 @@ def calcular_por_dia(df, primero=None):
         rocio_prom=('rocio', 'mean'),
         horas_calor=('calor', 'sum'),
         horas_frio=('frio', 'sum'),
-        horas_con_dato=('temp_prom', 'count'),
+        horas_con_dato=('temp_max', 'count'),
     ).reset_index()
     dias['amplitud'] = dias['temp_max'] - dias['temp_min']
 
@@ -227,26 +325,19 @@ def calcular_por_dia(df, primero=None):
 
 # ---------- Carga incremental ----------
 
-def armar_horas(resumen, marcas):
-    """Filas nuevas de por_hora, ya validadas y con la cantidad de muestras al final.
+def armar_horas(resumen, muestras, cerrado_hasta=0):
+    """Filas de por_hora, ya validadas, con la cantidad de muestras y la marca al final.
 
-    resumen: lo que devuelve leer_resumen(). marcas: lo que devuelve leer_muestras().
+    resumen: lo que devuelve leer_resumen(). muestras: lo que devuelve leer_muestras().
     La hora que no pasa la validación se asienta igual, con los valores vacíos:
     así la marca ts avanza y queda a la vista por qué falta.
     Si el hub tiene el resumen pero ya borró el detalle (lo guarda 14 días), no hay
     con qué validar: la hora queda como está y sin cantidad de muestras."""
-    marcas_por_hora = {}
-    for ts in marcas:
-        marcas_por_hora.setdefault(ts - ts % HORA_S, []).append(ts)
-
+    horas = calcular_horas(muestras, cerrado_hasta)
     filas = []
     for ts, *valores in resumen:
-        cantidad = None
-        if ts in marcas_por_hora:
-            es_valida, cantidad, _ = revisar_hora(ts, marcas_por_hora[ts])
-            if not es_valida:
-                valores = [None] * len(valores)
-        filas.append(fila_hora(ts, *valores) + [cantidad])
+        *valores, cantidad, marca = horas.get(ts, valores + [None, None])
+        filas.append(fila_hora(ts, *valores) + [cantidad, marca])
     return filas
 
 
@@ -323,6 +414,22 @@ def leer_horas(ws, horas, desde):
     return sorted(f[:1] + f[4:] for f in completas if f[0] != '' and f[0] >= desde)
 
 
+def anotar_correcciones(planilla, origen, cambios):
+    """Una fila por dato corregido. cambios: [(hoja, registro, dato, antes, después)]."""
+    ahora = datetime.now(ZONA).strftime('%Y-%m-%d %H:%M')
+    filas = [[ahora, origen] + ['' if v is None else v for v in cambio] for cambio in cambios]
+    hoja(planilla, 'correcciones', COLUMNAS_CORRECCION).append_rows(
+        filas, value_input_option=ValueInputOption.user_entered)
+
+
+def escribir_horas(ws, filas):
+    """Reescribe los valores de horas que ya están en la hoja, sin tocar ts ni fechas.
+    filas: [(número de fila, VALORES + [cantidad, marca])]."""
+    ws.batch_update([{'range': f'E{n}:M{n}', 'values': [['' if v is None else v for v in valores]]}
+                     for n, valores in filas],
+                    value_input_option=ValueInputOption.user_entered)
+
+
 def escribir_dias(ws, dias, calculados):
     """Actualiza la fila de cada día que ya está y agrega los nuevos al final.
     dias: {fecha: fila}."""
@@ -335,6 +442,36 @@ def escribir_dias(ws, dias, calculados):
             nuevos.append(celdas)
     if nuevos:
         ws.append_rows(nuevos, value_input_option=ValueInputOption.user_entered)
+
+
+def corregir_dias_cerrados(hub_url, planilla, ws_hora, tramo, desde, cerrado_hasta):
+    """Busca atípicas en las horas de los días que se cierran y corrige las afectadas,
+    en la hoja y en tramo ([ts] + VALORES). Devuelve cuántas corrigió.
+    Si una corrida se corta a mitad de camino, la siguiente lo repite y da lo mismo."""
+    muestras = leer_muestras(hub_url, desde - HORA_S)   # con la hora anterior a la primera
+    nuevas = {ts: fila_hora(ts, *datos[:6])[4:] + datos[6:]
+              for ts, datos in calcular_horas(muestras, cerrado_hasta).items()
+              if datos[-1] and desde <= ts < cerrado_hasta}
+    cambios, escribir = [], []
+    filas = leer_marcas(ws_hora) if nuevas else {}
+    for hora in tramo:
+        ts = hora[0]
+        if ts not in nuevas:
+            continue
+        antes = [None if v == '' else v for v in hora[1:]]
+        despues = nuevas[ts][:len(VALORES)]
+        if antes == despues:
+            continue
+        registro = datetime.fromtimestamp(ts, ZONA).strftime('%Y-%m-%d %H:%M')
+        cambios += [('por_hora', registro, dato, a, d)
+                    for dato, a, d in zip(VALORES, antes, despues) if a != d]
+        escribir.append((filas[ts], nuevas[ts]))
+        hora[1:] = despues
+        print(f'Hora corregida ({nuevas[ts][-1]}): {registro}')
+    if escribir:
+        anotar_correcciones(planilla, 'cierre del día', cambios)   # primero la constancia
+        escribir_horas(ws_hora, escribir)
+    return len(escribir)
 
 
 # ---------- Corrida ----------
@@ -362,17 +499,22 @@ def sincronizar(hub_url, planilla):
     abierto = inicio_del_dia(max(dias)) if dias else 0
     tramo = leer_horas(ws_hora, horas, abierto)
     ya_leidas = {f[0] for f in tramo}
-    tramo += [f[:1] + f[4:-1] for f in nuevas if f[0] not in ya_leidas]
+    tramo += [f[:1] + f[4:-2] for f in nuevas if f[0] not in ya_leidas]
+    ultimo_dia = inicio_del_dia(datetime.fromtimestamp(max(todas), ZONA).strftime('%Y-%m-%d'))
+    corregidas = 0
+    if tramo and abierto < ultimo_dia:
+        corregidas = corregir_dias_cerrados(hub_url, planilla, ws_hora, tramo,
+                                            abierto, ultimo_dia)
     escritos = 0
     if tramo:
         calculados = calcular_por_dia(tabla_horas(tramo), primero=min(todas))
         escribir_dias(ws_dia, dias, calculados)
         escritos = len(calculados)
 
-    vacias = sum(1 for f in nuevas if f[-1] is not None and f[4] is None)
+    vacias = sum(1 for f in nuevas if f[-2] is not None and f[4] is None)
     ultima = datetime.fromtimestamp(max(todas), ZONA).strftime('%d/%m %H:%M')
     print(f'Horas nuevas: {len(nuevas)} (sin dato: {vacias}) · total: {len(todas)} · '
-          f'última hora: {ultima} · días escritos: {escritos}')
+          f'última hora: {ultima} · días escritos: {escritos} · horas corregidas: {corregidas}')
 
 
 def main():

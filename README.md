@@ -53,8 +53,8 @@ flowchart LR
 
 1. **Estación (ESP-01).** Lee temperatura y humedad cada 4 s, las muestra en su display LCD y las publica en el broker MQTT del hub, que guarda un punto cada 30 s.
 2. **Hub (ESP32).** Es el corazón del sistema (detalle en la sección siguiente): broker MQTT, servidor web con dashboard en tiempo real, API HTTP e historial persistente en flash.
-3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente. Al terminar, le avisa al hub, que muestra la hora en el dashboard.
-4. **Auditoría.** Cada 12 días, al terminar la sincronización, la Action ejecuta `auditar.py`: compara la planilla completa con el hub y anota el resultado en la hoja `auditoria`. Si encuentra diferencias, la corrida falla, GitHub avisa por mail y la auditoría se repite cada día hasta que dé bien. Avisa, pero no corrige: la decisión es de una persona. Son 12 días porque el hub guarda el detalle durante 14, y sin ese detalle no se puede comprobar si una hora se descartó bien.
+3. **Sincronización (este repo).** A los 2 minutos de cada hora, cuando la hora anterior ya está cerrada, el hub dispara la Action por la API de GitHub. El cron de GitHub queda solo de respaldo, en el minuto 10, porque atrasa o se saltea corridas; `concurrency` impide que dos sincronizaciones corran a la vez. La Action ejecuta `sync.py`, y la carga es **incremental**: lee la última hora que ya está en la planilla y le pide al hub solo las siguientes. Si el hub o internet se caen un rato, en la próxima corrida trae todo lo que falte, sin duplicar. Lo asentado no se toca: `por_dia` se recalcula solo desde el último día de la hoja, y un día queda asentado cuando entra una hora del siguiente. Al cerrarlo, revisa sus muestras en busca de valores atípicos (ver «Qué se calcula»). Al terminar, le avisa al hub, que muestra la hora en el dashboard.
+4. **Auditoría.** Cada 12 días, al terminar la sincronización, la Action ejecuta `auditar.py`: rehace cada hora desde las muestras cada 30 s que guarda el hub, la compara con la planilla y anota el resultado en la hoja `auditoria`. Si alguien tocó una celda o borró una fila de `por_hora` sin querer, la corrige o la repone, y deja el valor de antes y el de después en la hoja `correcciones`. Lo que no puede comprobar con las muestras no lo toca: la corrida falla, GitHub avisa por mail y la auditoría se repite cada día hasta que dé bien. Son 12 días porque el hub guarda el detalle durante 14.
 5. **Métricas (pandas).** Se calculan en Python, no en la herramienta de visualización, para que la lógica esté versionada y se pueda probar.
 6. **Tablero (Data Studio).** Lee la planilla y no tiene lógica de negocio: solo agrega y dibuja.
 
@@ -90,14 +90,17 @@ Además, se actualiza por **OTA**: tanto el firmware como el dashboard se suben 
 
 | Hoja | Una fila por | Contenido |
 |---|---|---|
-| `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío; cantidad de muestras |
+| `por_hora` | hora | promedio, mínimo y máximo de temperatura y humedad; punto de rocío; cantidad de muestras; marca de corrección |
 | `por_dia` | día | máxima, mínima, amplitud térmica, promedios, horas de calor y de frío, cobertura de datos |
-| `auditoria` | auditoría | fecha, resultado, horas comparadas con el hub, diferencias |
+| `auditoria` | auditoría | fecha, resultado, horas comparadas con el hub, diferencias, corregidas |
+| `correcciones` | dato corregido | fecha, origen, hoja, registro, dato, valor de antes y de después |
 
 - **Punto de rocío:** fórmula de Magnus (a = 17,62; b = 243,12 °C), con la temperatura y la humedad promedio de la hora. El dashboard del hub usa la misma fórmula sobre la medición actual.
 - **Horas de calor / frío:** horas cuyo promedio es ≥ 27 °C o < 19,5 °C. Son los mismos umbrales que usa el display de la estación.
 - **Hora válida:** 30 muestras o más y ningún agujero de 20 minutos o más. Si no cumple, se asienta sin dato y con su cantidad de muestras.
-- **Cobertura:** horas con dato sobre horas posibles en el día. Sirve para ver si un día tuvo cortes de luz o de red.
+- **Muestras atípicas:** un ruido eléctrico o alguien que apoya la mano en el sensor no es la temperatura del ambiente. Al cerrar el día, cada hora se compara con la anterior y la siguiente, muestra por muestra, con el criterio del boxplot: es atípica la que queda fuera de los bigotes (1,5 veces el rango intercuartil, con un mínimo de 3 °C o 10 puntos de humedad). Un cambio que se mantiene, como una ventana que queda abierta, no lo es.
+- **Corrección:** la hora se recalcula sin las atípicas (`depurada`). Si lo que queda no alcanza para una hora válida, se estima solo el promedio, con el de las dos horas vecinas (`imputada`); la mínima y la máxima quedan vacías, porque un extremo se mide, no se estima. Si tampoco hay vecinas medidas, queda sin dato (`descartada`). Los cortes de luz o de red nunca se rellenan.
+- **Cobertura:** horas con dato sobre horas posibles en el día. Las horas imputadas no cuentan. Sirve para ver si un día tuvo cortes de luz o de red.
 - **Zona horaria:** UTC-3 fija (Argentina no tiene horario de verano). El hub trabaja en UTC y las fechas locales se arman en el script.
 
 ## Configuración
@@ -122,7 +125,7 @@ python -m venv .venv
 .venv/Scripts/python sync.py
 ```
 
-`verificar.py` hace la conciliación en dos pasos. Primero compara `por_hora` hora por hora con `/resumen` del hub; si coincide, recalcula los días desde `por_hora` y los compara con `por_dia` (si `por_hora` no coincide, el segundo paso no se corre, porque arrastraría el mismo error). Solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables. `auditar.py` usa esa misma conciliación.
+`verificar.py` hace la conciliación en dos pasos. Primero rehace cada hora desde las muestras del hub (o usa `/resumen`, si ya no las tiene) y la compara con `por_hora`; si coincide, recalcula los días desde `por_hora` y los compara con `por_dia` (si `por_hora` no coincide, el segundo paso no se corre, porque arrastraría el mismo error). Solo lee y sale con código 1 si encuentra alguna diferencia. Se corre igual que `sync.py`, con las mismas variables. `auditar.py` usa esa misma conciliación y, además, corrige.
 
 ## Stack
 

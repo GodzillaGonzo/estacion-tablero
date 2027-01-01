@@ -1,12 +1,13 @@
 """Auditoría periódica de la planilla. Corre después de cada sync.py.
 
 Si ya toca, hace la misma conciliación que verificar.py y anota una fila en la hoja
-auditoria: fecha, resultado, horas comparadas con el hub y cantidad de diferencias.
+auditoria: fecha, resultado, horas comparadas con el hub, diferencias y corregidas.
 Si no toca, no hace nada.
 
-Avisa, pero no corrige: lo único que escribe es su propia fila. Si hay diferencias
-sale con código 1, la corrida queda en rojo y GitHub manda un mail. El detalle de
-las diferencias queda en el registro de la corrida.
+Lo que difiere de las muestras que guarda el hub lo corrige en la planilla, y deja el
+valor de antes y el de después en la hoja correcciones. Lo que no se puede comprobar
+con las muestras no lo toca: el resultado es MAL, sale con código 1, la corrida queda
+en rojo y GitHub manda un mail. El detalle queda en el registro de la corrida.
 
 Cuándo toca:
   - a los 12 días de la última auditoría, antes de que el hub borre el detalle de
@@ -24,10 +25,11 @@ from http.client import HTTPException
 
 from gspread.utils import ValueInputOption, ValueRenderOption
 
-from sync import ZONA, conectar_google, fecha_texto, hoja, inicio_del_dia, leer_config
+from sync import (ZONA, completar_encabezado, conectar_google, fecha_texto, hoja,
+                  inicio_del_dia, leer_config)
 from verificar import conciliar
 
-COLUMNAS_AUDITORIA = ['Fecha', 'Resultado', 'Horas Comparadas', 'Diferencias']
+COLUMNAS_AUDITORIA = ['Fecha', 'Resultado', 'Horas Comparadas', 'Diferencias', 'Corregidas']
 BIEN = 'OK'
 MAL = 'MAL'
 
@@ -81,16 +83,20 @@ def auditar(hub_url, planilla, hoy):
     exigir_desde = inicio_del_dia(max(buenas).isoformat()) if buenas else 0
 
     try:
-        diferencias, comparadas = conciliar(hub_url, planilla, exigir_desde)
+        diferencias, corregidas, comparadas = conciliar(hub_url, planilla, exigir_desde,
+                                                        corregir=True)
     except (OSError, HTTPException) as error:
         print(f'\nAuditoría: no se pudo hacer ({error}). No se anota; se reintenta en la próxima corrida.')
         return atraso <= DIAS_DE_MARGEN
 
-    resultado = MAL if diferencias else BIEN
-    ws.append_rows([[hoy.isoformat(), resultado, comparadas, diferencias]],
+    pendientes = diferencias - corregidas
+    resultado = MAL if pendientes else BIEN
+    completar_encabezado(ws, COLUMNAS_AUDITORIA)
+    ws.append_rows([[hoy.isoformat(), resultado, comparadas, diferencias, corregidas]],
                    value_input_option=ValueInputOption.user_entered)
-    print(f'\nAuditoría: {resultado} · horas comparadas: {comparadas} · diferencias: {diferencias}')
-    return not diferencias
+    print(f'\nAuditoría: {resultado} · horas comparadas: {comparadas} · '
+          f'diferencias: {diferencias} · corregidas: {corregidas}')
+    return not pendientes
 
 
 def main():
